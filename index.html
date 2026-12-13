@@ -146,10 +146,11 @@
   .corner.br{right:20px;bottom:20px;border-left:0;border-top:0;border-radius:0 0 8px 0}
 
   .card-head{text-align:center;position:relative;z-index:2}
-  .card-head .year{font-size:11px;letter-spacing:.5em;color:#b58a48;text-transform:uppercase}
+  .card-head .year{font-size:11px;letter-spacing:.5em;color:#b58a48;text-transform:uppercase;position:relative;z-index:2}
   .card-head h1{
     font-family:"Great Vibes",cursive;
-    font-size:clamp(38px,6.6vw,64px);line-height:1.1;margin:6px 0 4px;
+    font-size:clamp(38px,8.6vw,66px);line-height:1.3;margin:12px 0 2px;
+    white-space:nowrap;max-width:100%;
     background:linear-gradient(100deg,#9b1428 0%,#c0203a 35%,#d9a24a 68%,#8f1226 100%);
     -webkit-background-clip:text;background-clip:text;color:transparent;
     filter:drop-shadow(0 2px 0 rgba(255,255,255,.6));
@@ -232,6 +233,48 @@
     backdrop-filter:blur(8px);transition:.25s;
   }
   .btn:hover{background:rgba(217,162,74,.22);border-color:rgba(240,208,140,.85)}
+
+  /* ===== 开场幕布：左右两半，点击后向两侧拉开 ===== */
+  #curtain{
+    position:fixed;inset:0;z-index:200;overflow:hidden;
+    cursor:pointer;-webkit-tap-highlight-color:transparent;
+    background:transparent;   /* 不铺底色，两半滑开后直接露出场景 */
+  }
+  .curtain-half{
+    position:absolute;top:0;bottom:0;width:50.4%;
+    background-image:radial-gradient(70% 55% at 50% 44%, #1a305c 0%, #0d1b34 55%, #070f22 100%);
+    background-size:200% 100%;background-repeat:no-repeat;
+    transition:transform .95s cubic-bezier(.72,0,.28,1);
+    will-change:transform;
+  }
+  .curtain-half.left{left:0;background-position:left center}
+  .curtain-half.right{right:0;background-position:right center}
+  #curtain.hide .curtain-half.left{transform:translateX(-101%)}
+  #curtain.hide .curtain-half.right{transform:translateX(101%)}
+  .curtain-inner{
+    position:absolute;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;
+    transition:opacity .35s ease;
+  }
+  #curtain.hide .curtain-inner{opacity:0}
+  .curtain-text{
+    font-family:"XmasKai","Kaiti SC",STKaiti,"Noto Serif CJK SC",serif;
+    font-size:clamp(15px,4.6vw,21px);letter-spacing:.45em;text-indent:.45em;
+    color:#f0d9a8;text-shadow:0 0 20px rgba(240,208,140,.45);
+    animation:curtainFloat 2.8s ease-in-out infinite;
+  }
+  .curtain-line{
+    width:52px;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(217,162,74,.85),transparent);
+    animation:curtainFloat 2.8s ease-in-out infinite;
+  }
+  @keyframes curtainFloat{
+    0%,100%{transform:translateY(0);opacity:.72}
+    50%{transform:translateY(-9px);opacity:1}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .curtain-text,.curtain-line{animation:none;opacity:1}
+  }
 
   @media (max-width:720px){
     .card-body{grid-template-columns:1fr 1fr;gap:6px 14px}
@@ -715,6 +758,15 @@ html, body {
   <button class="btn" id="sound">🔊 音乐</button>
 </div>
 
+<div id="curtain" role="button" tabindex="0" aria-label="点击开始">
+  <div class="curtain-half left"></div>
+  <div class="curtain-half right"></div>
+  <div class="curtain-inner">
+    <div class="curtain-text">点击开始</div>
+    <div class="curtain-line"></div>
+  </div>
+</div>
+
 
 <script>
 /* ================= 音乐 ================= */
@@ -797,12 +849,6 @@ function playMelody(){
 }
 
 /* 打开页面就尝试播放；被拦截时，等第一次触摸/点击再起播 */
-function autostartMusic(){
-  playMelody();
-  ['pointerdown', 'touchstart', 'keydown', 'click'].forEach(t =>
-    document.addEventListener(t, () => playMelody(), { passive: true })
-  );
-}
 
   const svg = document.getElementById('scene');
   const snowG = document.getElementById('snow');
@@ -1157,25 +1203,62 @@ function autostartMusic(){
     revealCard();
   }
 
-  /* ===== 启动 ===== */
+  /* ===== 标题自适应：字体是手写体，宽度随字号变化，这里按容器宽度收缩 ===== */
+  function fitHeadline(){
+    const h = document.querySelector('.card-head h1');
+    if (!h) return;
+    h.style.fontSize = '';
+    const cs = getComputedStyle(h);
+    const base = parseFloat(cs.fontSize) || 48;
+    const avail = h.clientWidth;
+    const need  = h.scrollWidth;
+    if (!avail || !need) return;          // 还没排版，等 fonts.ready 再试
+    if (need > avail + 1) {
+      // 一次性等比缩放，而不是逐级递减
+      const size = Math.max(26, Math.floor(base * avail / need * 0.97));
+      h.style.fontSize = size + 'px';
+    }
+  }
+  fitHeadline();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitHeadline).catch(() => {});
+
+  /* ===== 启动：先显示幕布，点击后才开始剧情与音乐 ===== */
   layout();
-  autostartMusic();          // 打开就尝试播放，循环；被拦则等首次触摸
+  const curtain = document.getElementById('curtain');
+  let experienceStarted = false;
+
+  function startExperience(){
+    if (experienceStarted) return;
+    experienceStarted = true;
+
+    ensureAudio();      // 在用户手势内解锁音频
+    playMelody();       // 循环播放
+
+    curtain.classList.add('hide');
+    setTimeout(() => { curtain.style.display = 'none'; }, 1050);
+
+    if (typeof Element.prototype.animate === 'function') {
+      sleighStory().catch(err => {
+        if (window.console) console.warn('动画降级为静态贺卡：', err);
+        applyFinalState();
+      });
+    } else {
+      applyFinalState();
+    }
+  }
+
+  curtain.addEventListener('pointerdown', startExperience, { once: true });
+  curtain.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') startExperience();
+  });
   addEventListener('resize', () => {
     layout();
+    fitHeadline();
     if (staticMode) { applyFinalState(); return; }
     if (wrapL.classList.contains('ready') && !opened) {
       placeLetter(LAND.ux, view.y0 + view.H * 0.48);
     }
   });
-
-  if (typeof Element.prototype.animate === 'function') {
-    sleighStory().catch(err => {
-      if (window.console) console.warn('动画降级为静态贺卡：', err);
-      applyFinalState();
-    });
-  } else {
-    applyFinalState();
-  }
 
   /* ===== 控件 ===== */
   document.getElementById('again').addEventListener('click', () => {
